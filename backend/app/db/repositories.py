@@ -189,3 +189,63 @@ class ConversationRepository:
             )
             result = await row.fetchone()
             return dict(result) if result else None
+
+    # --- Conversation management (Task 9) ---
+
+    async def update_conversation_title(
+        self, conversation_id: uuid.UUID | str, anon_id: uuid.UUID | str, title: str
+    ) -> dict | None:
+        """Update conversation title (1-80 chars), scoped to anon_id.
+        
+        Returns the updated conversation or None if not found/foreign.
+        """
+        if not title or not title.strip() or len(title.strip()) > 80:
+            raise ValueError("Title must be 1-80 characters")
+        
+        async with self._pool.connection() as conn:
+            row = await conn.execute(
+                """
+                update conversations
+                set title = %s, updated_at = now()
+                where id = %s and anon_id = %s
+                returning id, anon_id, title, created_at, updated_at
+                """,
+                (title.strip(), str(conversation_id), str(anon_id)),
+            )
+            result = await row.fetchone()
+            return dict(result) if result else None
+
+    async def delete_conversation(
+        self, conversation_id: uuid.UUID | str, anon_id: uuid.UUID | str
+    ) -> bool:
+        """Delete a conversation and cascade to documents, doc_chunks, and checkpointer.
+        
+        Returns True if deleted, False if not found/foreign.
+        """
+        async with self._pool.connection() as conn:
+            # Delete documents (cascades to doc_chunks via FK)
+            await conn.execute(
+                "delete from documents where conversation_id = %s",
+                (str(conversation_id),),
+            )
+            
+            # Delete checkpointer records for this thread_id
+            # Note: checkpointer tables are created by AsyncPostgresSaver.setup()
+            for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+                try:
+                    await conn.execute(
+                        f"delete from {table} where thread_id = %s",
+                        (str(conversation_id),),
+                    )
+                except Exception:
+                    # Table might not exist yet
+                    pass
+            
+            # Delete the conversation row
+            row = await conn.execute(
+                """
+                delete from conversations where id = %s and anon_id = %s
+                """,
+                (str(conversation_id), str(anon_id)),
+            )
+            return row.rowcount > 0

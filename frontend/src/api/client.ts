@@ -163,4 +163,44 @@ export async function deleteDocument(
   if (!r.ok) throw new Error(`deleteDocument failed: ${r.status}`)
 }
 
-// TODO Task 9: renameConversation, deleteConversation
+// Conversation management (Task 9)
+
+export async function renameConversation(
+  conversationId: string,
+  anonId: string,
+  title: string,
+): Promise<Conversation> {
+  const r = await fetch(
+    `${API_BASE}/api/conversations/${conversationId}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Anon-Id': anonId,
+      },
+      body: JSON.stringify({ title }),
+    },
+  )
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: 'Rename failed' }))
+    throw new Error(err.detail || `renameConversation failed: ${r.status}`)
+  }
+  return r.json()
+}
+
+export async function deleteConversation(
+  conversationId: string,
+  anonId: string,
+): Promise<void> {
+  const r = await fetch(
+    `${API_BASE}/api/conversations/${conversationId}`,
+    {
+      method: 'DELETE',
+      headers: { 'X-Anon-Id': anonId },
+    },
+  )
+  if (!r.ok) {
+    const err = await r.json().catch(() => ({ detail: 'Delete failed' }))
+    throw new Error(err.detail || `deleteConversation failed: ${r.status}`)
+  }
+}

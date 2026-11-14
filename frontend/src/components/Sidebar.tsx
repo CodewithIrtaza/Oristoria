@@ -1,4 +1,5 @@
-/** Sidebar – conversation list with "New chat", switching, and document pills. */
+/** Sidebar – conversation list with "New chat", switching, rename, delete, and document pills. */
+import { useState, type FormEvent } from 'react'
 import { UploadButton } from './UploadButton'
 import { DocumentPill } from './DocumentPill'
 import type { ConversationListItem, Document } from '../api/client'
@@ -10,6 +11,8 @@ export interface SidebarProps {
   error: string | null
   onCreate: () => void
   onSelect: (id: string) => void
+  onRename: (id: string, title: string) => void
+  onDelete: (id: string) => void
   documents: Document[]
   documentsLoading: boolean
   onUpload: (file: File) => void
@@ -23,11 +26,34 @@ export function Sidebar({
   error,
   onCreate,
   onSelect,
+  onRename,
+  onDelete,
   documents,
   documentsLoading,
   onUpload,
   onDeleteDocument,
 }: SidebarProps) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+
+  const handleRenameSubmit = (e: FormEvent, conv: ConversationListItem) => {
+    e.preventDefault()
+    const title = editTitle.trim()
+    if (!title || title === conv.title) {
+      setEditingId(null)
+      return
+    }
+    onRename(conv.id, title)
+    setEditingId(null)
+  }
+
+  const handleDeleteClick = (e: React.MouseEvent, conv: ConversationListItem) => {
+    e.stopPropagation()
+    if (window.confirm(`Delete "${conv.title}"? This cannot be undone.`)) {
+      onDelete(conv.id)
+    }
+  }
+
   return (
     <aside
       aria-label="Conversations"
@@ -55,17 +81,56 @@ export function Sidebar({
         <ul className="space-y-1 flex-1 overflow-y-auto">
           {conversations.map((conv) => (
             <li key={conv.id}>
-              <button
-                onClick={() => onSelect(conv.id)}
-                aria-current={active === conv.id}
-                className={`w-full rounded px-3 py-2 text-left text-sm ${
-                  active === conv.id
-                    ? 'border border-emerald-600/30 bg-emerald-600/10 text-emerald-400'
-                    : 'text-neutral-300 hover:bg-neutral-800'
-                }`}
-              >
-                {conv.title}
-              </button>
+              {editingId === conv.id ? (
+                <form onSubmit={(e) => handleRenameSubmit(e, conv)} className="w-full">
+                  <input
+                    autoFocus
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    onBlur={() => handleRenameSubmit(e as unknown as FormEvent, conv)}
+                    className="w-full rounded border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-neutral-100 outline-none focus:border-emerald-600"
+                    maxLength={80}
+                  />
+                </form>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => onSelect(conv.id)}
+                    aria-current={active === conv.id}
+                    className={`flex-1 rounded px-3 py-2 text-left text-sm truncate ${
+                      active === conv.id
+                        ? 'border border-emerald-600/30 bg-emerald-600/10 text-emerald-400'
+                        : 'text-neutral-300 hover:bg-neutral-800'
+                    }`}
+                  >
+                    {conv.title}
+                  </button>
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setEditingId(conv.id)
+                        setEditTitle(conv.title)
+                      }}
+                      className="p-1 text-neutral-500 hover:text-neutral-200 rounded"
+                      aria-label="Rename"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                      </svg>
+                    </button>
+                    <button
+                      onClick={(e) => handleDeleteClick(e, conv)}
+                      className="p-1 text-neutral-500 hover:text-red-400 rounded"
+                      aria-label="Delete"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              )}
             </li>
           ))}
         </ul>

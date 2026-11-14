@@ -40,37 +40,36 @@ def _send_message(client: TestClient, conversation_id: str, content: str) -> Non
 def test_conversation_survives_app_restart():
     """Create conversation, send a message, restart the app, history intact."""
     # -- first app instance ------------------------------------------------
-    client = _open_app()
-    created = client.post(
-        "/api/conversations",
-        json={},
-        headers={"X-Anon-Id": ANON_A},
-    )
-    assert created.status_code == 201, created.text
-    conversation_id = created.json()["id"]
+    with _open_app() as client:
+        created = client.post(
+            "/api/conversations",
+            json={},
+            headers={"X-Anon-Id": ANON_A},
+        )
+        assert created.status_code == 201, created.text
+        conversation_id = created.json()["id"]
 
-    _send_message(client, conversation_id, "Remember the word: banana")
-    client.close()  # full teardown: pool closed, graph dropped
+        _send_message(client, conversation_id, "Remember the word: banana")
+    # leaving the context manager tears the app down: pool closed, graph dropped
 
     # -- app restart -------------------------------------------------------
-    client = _open_app()
-    listed = client.get(
-        "/api/conversations", headers={"X-Anon-Id": ANON_A}
-    )
-    assert listed.status_code == 200
-    assert any(item["id"] == conversation_id for item in listed.json()["items"])
+    with _open_app() as client:
+        listed = client.get(
+            "/api/conversations", headers={"X-Anon-Id": ANON_A}
+        )
+        assert listed.status_code == 200
+        assert any(item["id"] == conversation_id for item in listed.json()["items"])
 
-    detail = client.get(
-        f"/api/conversations/{conversation_id}",
-        headers={"X-Anon-Id": ANON_A},
-    )
-    assert detail.status_code == 200, detail.text
-    messages = detail.json()["messages"]
-    roles = [m["role"] for m in messages]
-    assert roles == ["user", "assistant"]
-    assert messages[0]["content"] == "Remember the word: banana"
-    assert messages[1]["content"] != ""
-    client.close()
+        detail = client.get(
+            f"/api/conversations/{conversation_id}",
+            headers={"X-Anon-Id": ANON_A},
+        )
+        assert detail.status_code == 200, detail.text
+        messages = detail.json()["messages"]
+        roles = [m["role"] for m in messages]
+        assert roles == ["user", "assistant"]
+        assert messages[0]["content"] == "Remember the word: banana"
+        assert messages[1]["content"] != ""
 
 
 def test_foreign_anon_id_gets_404_not_403():

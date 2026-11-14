@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,7 @@ ANON_A = "11111111-1111-1111-1111-111111111111"
 ANON_B = "22222222-2222-2222-2222-222222222222"
 
 
+@contextmanager
 def _open_app() -> Iterator[TestClient]:
     """Each call builds a *fresh* app instance (simulates a restart)."""
     from app.main import create_app
@@ -108,35 +110,29 @@ TEST_PDF_BYTES = (
 
 def test_rag_never_leaks_chunks_across_conversations(db_available: str):
     """Upload doc with secret key to Conv A, query Conv B for the secret, assert retrieval returns empty."""
-    client = _open_app()
-
-    try:
+    with _open_app() as client:
         # Create Conversation A (ANON_A) and upload a PDF with a secret
-        conv_a = _create_conversation(next(client), ANON_A)
-        _upload_pdf(next(client), conv_a, ANON_A, TEST_PDF_BYTES, "secret.pdf")
+        conv_a = _create_conversation(client, ANON_A)
+        _upload_pdf(client, conv_a, ANON_A, TEST_PDF_BYTES, "secret.pdf")
 
         # Create Conversation B (ANON_A - same user, different conversation)
-        conv_b = _create_conversation(next(client), ANON_A)
+        conv_b = _create_conversation(client, ANON_A)
 
         # Ask Conversation B about the secret from Conversation A
-        reply = _send_message(next(client), conv_b, ANON_A, "What is the secret key?")
+        reply = _send_message(client, conv_b, ANON_A, "What is the secret key?")
 
         # The secret should NOT appear in the reply because of per-conversation isolation
         assert "SECRET_KEY_42_XYZ" not in reply, "RAG leaked chunks across conversations!"
 
         # Also verify that asking Conversation A DOES find the secret
-        reply_a = _send_message(next(client), conv_a, ANON_A, "What is the secret key?")
+        reply_a = _send_message(client, conv_a, ANON_A, "What is the secret key?")
         # Note: With fake LLM, we can't verify the actual retrieval works yet,
         # but the isolation test above should fail until the tool is properly scoped.
-    finally:
-        client.close()
 
 
 def test_rag_isolation_across_different_users():
     """Upload doc with secret to ANON_A's conversation, query from ANON_B, assert no leak."""
-    client = _open_app()
-
-    try:
+    with _open_app() as client:
         # Create Conversation A for ANON_A and upload a PDF with a secret
         conv_a = _create_conversation(client, ANON_A)
         _upload_pdf(client, conv_a, ANON_A, TEST_PDF_BYTES, "secret.pdf")
@@ -149,5 +145,3 @@ def test_rag_isolation_across_different_users():
 
         # The secret should NOT appear - different users must be isolated
         assert "SECRET_KEY_42_XYZ" not in reply, "RAG leaked chunks across users!"
-    finally:
-        client.close()

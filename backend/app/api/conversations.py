@@ -20,6 +20,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from pydantic import BaseModel, Field
 
 from app.core.anon_id import get_anon_id
 from app.core.errors import not_found
@@ -151,3 +152,39 @@ async def get_conversation(
         "messages": messages,
         "documents": [],
     }
+
+
+class RenameConversationRequest(BaseModel):
+    title: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+@router.patch("/{conversation_id}", summary="Rename a conversation")
+async def rename_conversation(
+    request: Request,
+    conversation_id: uuid.UUID,
+    body: RenameConversationRequest,
+    anon_id: Annotated[str, Depends(get_anon_id)],
+) -> dict:
+    """Update the conversation title (1-80 chars)."""
+    repo = _repo(request)
+    try:
+        row = await repo.update_conversation_title(conversation_id, anon_id, body.title)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    if row is None:
+        raise not_found()
+    return _conversation_payload(row)
+
+
+@router.delete("/{conversation_id}", status_code=204, summary="Delete a conversation")
+async def delete_conversation(
+    request: Request,
+    conversation_id: uuid.UUID,
+    anon_id: Annotated[str, Depends(get_anon_id)],
+) -> None:
+    """Delete a conversation and all associated data (documents, chunks, checkpoints)."""
+    repo = _repo(request)
+    deleted = await repo.delete_conversation(conversation_id, anon_id)
+    if not deleted:
+        raise not_found()
+    return None

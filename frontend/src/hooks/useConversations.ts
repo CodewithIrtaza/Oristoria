@@ -7,6 +7,8 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   createConversation,
   listConversations,
+  renameConversation,
+  deleteConversation,
   type ConversationListItem,
 } from '../api/client'
 
@@ -17,6 +19,8 @@ export interface Conversations {
   error: string | null
   create: () => Promise<string>
   select: (id: string) => void
+  rename: (id: string, title: string) => Promise<void>
+  remove: (id: string) => Promise<void>
 }
 
 export function useConversations(anonId: string): Conversations {
@@ -58,5 +62,29 @@ export function useConversations(anonId: string): Conversations {
     setActive(id)
   }, [])
 
-  return { conversations, active, loading, error, create, select }
+  const rename = useCallback(
+    async (id: string, title: string) => {
+      const updated = await renameConversation(id, anonId, title)
+      setConversations((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, title: updated.title } : c))
+      )
+    },
+    [anonId],
+  )
+
+  const remove = useCallback(
+    async (id: string) => {
+      await deleteConversation(id, anonId)
+      setConversations((prev) => prev.filter((c) => c.id !== id))
+      // If we deleted the active conversation, select the next one (most recent)
+      setActive((current) => {
+        if (current !== id) return current
+        const remaining = conversations.filter((c) => c.id !== id)
+        return remaining[0]?.id ?? null
+      })
+    },
+    [anonId, conversations],
+  )
+
+  return { conversations, active, loading, error, create, select, rename, remove }
 }

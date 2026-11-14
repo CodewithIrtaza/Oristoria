@@ -1,15 +1,19 @@
-"""POST /conversations/{id}/messages – single-turn SSE streaming chat.
+"""POST /conversations/{id}/messages – SSE streaming chat.
 
-Task 2 scope: one user message in, tokens stream out. Ownership
-checks (404) land here via a route dependency; persistence runs in
-Task 3 via the AsyncPostgresSaver wired into the graph by lifespan.
-Task 4: client abort mid-stream saves partial message with stopped=true.
+Ownership is checked before the run starts: a foreign or missing
+conversation returns 404 (never 403). The turn is persisted through the
+LangGraph checkpointer (AsyncPostgresSaver) so the history survives a
+backend restart.
+
+Task 4: a client abort mid-stream saves the partial reply as an
+AIMessage with additional_kwargs={"stopped": True}.
 """
 from __future__ import annotations
 
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -25,6 +29,17 @@ from app.graph.nodes import AgentContext, user_message
 from app.graph.streaming import SSEStreamMapper
 
 router = APIRouter(prefix="/conversations", tags=["messages"])
+
+MAX_TITLE_LENGTH = 80
+
+
+def derive_title(content: str) -> str:
+    """Build a conversation title from the first user message."""
+    first_line = content.strip().splitlines()[0] if content.strip() else ""
+    title = " ".join(first_line.split())
+    if len(title) > MAX_TITLE_LENGTH:
+        title = title[: MAX_TITLE_LENGTH - 1].rstrip() + "…"
+    return title or "New chat"
 
 
 async def verify_conversation_ownership(
@@ -72,7 +87,8 @@ async def send_message(
 
     input_state = {"messages": [user_message(body.content)]}
     config = {"configurable": {"thread_id": thread_id}}
-    context = AgentContext(conversation_id=thread_id)
+    pool = getattr(request.app.state, "pool", None)
+    context = AgentContext(conversation_id=thread_id, pool=pool)
     stream_ended_normally = False
     try:
         async for part in graph.astream(
@@ -91,8 +107,8 @@ async def send_message(
                 await asyncio.sleep(0)
         stream_ended_normally = True
     except (GeneratorExit, asyncio.CancelledError):
-        # Client disconnected - the async generator was cancelled
-        # Don't re-raise; let finally block handle saving partial message
+        # Client disconnected - the async generator was cancelled.
+        # Don't re-raise; let the finally block save the partial message.
         pass
     except Exception:
         # Task 8 adds provider fallback / structured codes; for now any
@@ -102,11 +118,19 @@ async def send_message(
             data=error_response("provider_unavailable", "Provider error"),
         )
     finally:
-        # Task 4: if client aborted mid-stream, save partial message with stopped=true
+        # Task 4: if the client aborted mid-stream, save the partial reply.
         if not stream_ended_normally and checkpointer is not None:
             accumulated = mapper.get_accumulated_content()
             if accumulated:
                 await _save_stopped_message(checkpointer, config, accumulated)
+
+        # Record the turn on the conversation row: bump updated_at and, for
+        # the first message, derive the sidebar title.
+        pool = getattr(request.app.state, "pool", None)
+        if pool is not None:
+            await ConversationRepository(pool).mark_activity(
+                conversation_id, anon_id, title=derive_title(body.content)
+            )
 
 
 async def _save_stopped_message(
@@ -114,7 +138,6 @@ async def _save_stopped_message(
 ) -> None:
     """Save a partial AIMessage with additional_kwargs={'stopped': true} to the checkpointer."""
     from langgraph.checkpoint.base import Checkpoint, CheckpointMetadata
-    from datetime import datetime, timezone
 
     # Get existing checkpoint to preserve message history
     existing = await checkpointer.aget(config)

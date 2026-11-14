@@ -1,6 +1,7 @@
-/** Message bubble. T05 adds markdown rendering for assistant messages. */
+/** Message bubble. T05 adds markdown rendering; T07 adds tool chips. */
 import type { ChatMessage } from '../hooks/useChatStream'
 import { MarkdownRenderer } from './MarkdownRenderer'
+import { ToolChip } from './ToolChip'
 
 export function Message({ message }: { message: ChatMessage }) {
   const isUser = message.role === 'user'
@@ -15,6 +16,13 @@ export function Message({ message }: { message: ChatMessage }) {
             : 'bg-neutral-900 border border-neutral-800 text-neutral-100'
         }`}
       >
+        {!isUser && message.tools && message.tools.length > 0 && (
+          <div className="flex flex-wrap gap-1 mb-1" data-testid="tool-chips">
+            {message.tools.map((tool, idx) => (
+              <ToolChip key={`${tool.name}-${idx}`} toolName={tool.name} chunks={tool.chunks} />
+            ))}
+          </div>
+        )}
         {isUser ? (
           message.content || (message.error ? '' : <span className="animate-pulse">…</span>)
         ) : (

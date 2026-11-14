@@ -12,6 +12,8 @@ payload shapes from Docs/TECH_DESIGN.md §4:
     message_start {"message_id", "conversation_id"}
     token         {"delta"}
     message_end   {"message_id", "finish_reason", "usage"}
+    tool_start    {"tool_name", "tool_call_id", "conversation_id"}
+    tool_end      {"tool_name", "tool_call_id", "conversation_id", "chunks": N}
 
 Events carry stable LangChain message ids, which the frontend uses as
 React keys. Tool events (`tool_start`/`tool_end`) land in Task 7.
@@ -21,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi.sse import ServerSentEvent
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 
 def _sse(event: str, data: dict[str, Any]) -> ServerSentEvent:
@@ -31,9 +33,9 @@ def _sse(event: str, data: dict[str, Any]) -> ServerSentEvent:
 class SSEStreamMapper:
     """Stateful mapper: one instance per streamed run.
 
-    Sequence per run: message_start, token*, message_end. A run without
-    streamed chunks (no `messages` parts) still gets start + end so the
-    UI always receives a complete pair.
+    Sequence per run: message_start, token*, [tool_start, tool_end]*, message_end.
+    A run without streamed chunks (no `messages` parts) still gets start + end
+    so the UI always receives a complete pair.
     """
 
     def __init__(self, conversation_id: str) -> None:
@@ -80,41 +82,67 @@ class SSEStreamMapper:
         if not isinstance(data, dict) or self._finished:
             return []
         events: list[ServerSentEvent] = []
-        for _node, delta in data.items():
+        for node_name, delta in data.items():
             if not isinstance(delta, dict):
                 continue
             for msg in delta.get("messages", []):
-                if not isinstance(msg, AIMessage):
-                    continue  # only assistant turns end the assistant stream
-                if self._finished:
-                    continue
-                if not self._started:
-                    self._started = True
-                    self._message_id = msg.id
+                # Tool start: AIMessage with tool_calls
+                if isinstance(msg, AIMessage) and getattr(msg, "tool_calls", None):
+                    for tc in msg.tool_calls:
+                        events.append(
+                            _sse(
+                                "tool_start",
+                                {
+                                    "tool_name": tc.get("name"),
+                                    "tool_call_id": tc.get("id"),
+                                    "conversation_id": self._conversation_id,
+                                },
+                            )
+                        )
+                # Tool end: ToolMessage (result of tool execution)
+                elif isinstance(msg, ToolMessage):
                     events.append(
                         _sse(
-                            "message_start",
+                            "tool_end",
                             {
-                                "message_id": msg.id,
+                                "tool_name": msg.name,
+                                "tool_call_id": msg.tool_call_id,
                                 "conversation_id": self._conversation_id,
+                                "chunks": 1,  # single result per tool call
                             },
                         )
                     )
-                self._finished = True
-                usage_meta = msg.usage_metadata or {}
-                events.append(
-                    _sse(
-                        "message_end",
-                        {
-                            "message_id": msg.id,
-                            "finish_reason": self._finish_reason(msg),
-                            "usage": {
-                                "input_tokens": usage_meta.get("input_tokens", 0),
-                                "output_tokens": usage_meta.get("output_tokens", 0),
+                # Assistant message end
+                elif isinstance(msg, AIMessage):
+                    if self._finished:
+                        continue
+                    if not self._started:
+                        self._started = True
+                        self._message_id = msg.id
+                        events.append(
+                            _sse(
+                                "message_start",
+                                {
+                                    "message_id": msg.id,
+                                    "conversation_id": self._conversation_id,
+                                },
+                            )
+                        )
+                    self._finished = True
+                    usage_meta = msg.usage_metadata or {}
+                    events.append(
+                        _sse(
+                            "message_end",
+                            {
+                                "message_id": msg.id,
+                                "finish_reason": self._finish_reason(msg),
+                                "usage": {
+                                    "input_tokens": usage_meta.get("input_tokens", 0),
+                                    "output_tokens": usage_meta.get("output_tokens", 0),
+                                },
                             },
-                        },
+                        )
                     )
-                )
         return events
 
     @staticmethod

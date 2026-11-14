@@ -1,33 +1,50 @@
 """Graph nodes: agent (and, later, tools).
 
-Task 2 implements the single `agent` node: trim history to a token
-budget, then invoke the chat model. Tool binding, dynamic system
-prompts and the `tools` node arrive with Task 7.
+T07: Adds tool binding, dynamic system prompts with document names,
+and a tools node for RAG retrieval.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from langgraph.runtime import Runtime
+    from psycopg_pool import AsyncConnectionPool
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, trim_messages
 from langgraph.runtime import Runtime
-from pydantic import BaseModel
+from langgraph.prebuilt import ToolNode
 
 from app.config import settings
+from app.graph.state import AgentContext
+from app.graph.tools import TOOLS, search_documents
 
 
-class AgentContext(BaseModel):
-    """Per-run context passed as the compiled graph's context_schema."""
-
-    conversation_id: str
+async def _get_document_names(conversation_id: str, pool: "AsyncConnectionPool | None") -> list[str]:
+    """Fetch document filenames for a conversation."""
+    if pool is None:
+        return []
+    async with pool.connection() as conn:
+        rows = await conn.execute(
+            "SELECT filename FROM documents WHERE conversation_id = %s ORDER BY created_at",
+            (conversation_id,),
+        )
+        return [row[0] async for row in rows]
 
 
 def make_agent_node(
     model: BaseChatModel,
     system_prompt: str | None = None,
 ) -> Callable[[dict[str, list[BaseMessage]], Runtime[AgentContext]], Any]:
-    """Build the async agent node bound to a chat model instance."""
+    """Build the async agent node bound to a chat model with tools (if supported)."""
+
+    # Bind tools to the model if supported (fake model doesn't support this)
+    try:
+        model_with_tools = model.bind_tools(TOOLS)
+    except NotImplementedError:
+        model_with_tools = model
 
     async def agent_node(
         state: dict[str, list[BaseMessage]], runtime: Runtime[AgentContext]
@@ -35,27 +52,52 @@ def make_agent_node(
         history = state["messages"]
         trimmed: list[BaseMessage] = trim_messages(
             history,
-            token_counter=len,  # rough char budget; fine until Task 7
+            token_counter=len,
             max_tokens=settings.history_token_budget,
             strategy="last",
             start_on="human",
             allow_partial=False,
             include_system=True,
         )
+
+        # Build dynamic system prompt with document names
+        conversation_id = runtime.context.conversation_id
+        pool = runtime.context.pool
+        doc_names = await _get_document_names(conversation_id, pool)
+
+        dynamic_prompt = system_prompt or ""
+        if doc_names:
+            doc_list = "\n".join(f"- {name}" for name in doc_names)
+            dynamic_prompt += f"\n\nDocuments attached to this conversation:\n{doc_list}"
+
         messages = [*trimmed]
-        if system_prompt is not None:
-            messages = [SystemMessage(content=system_prompt), *messages]
-        reply = await model.ainvoke(
+        if dynamic_prompt:
+            messages = [SystemMessage(content=dynamic_prompt), *messages]
+
+        reply = await model_with_tools.ainvoke(
             messages,
             config={
                 "configurable": {
-                    "conversation_id": runtime.context.conversation_id,
+                    "conversation_id": conversation_id,
                 }
             },
         )
         return {"messages": [reply]}
 
     return agent_node
+
+
+def make_tools_node() -> ToolNode:
+    """Create the prebuilt ToolNode with our search_documents tool."""
+    return ToolNode(TOOLS)
+
+
+def should_continue(state: dict[str, list[BaseMessage]]) -> str:
+    """Route to tools if the last message has tool calls, otherwise end."""
+    last_message = state["messages"][-1]
+    if hasattr(last_message, "tool_calls") and last_message.tool_calls:
+        return "tools"
+    return "end"
 
 
 def user_message(content: str) -> HumanMessage:

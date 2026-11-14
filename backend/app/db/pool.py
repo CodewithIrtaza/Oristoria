@@ -2,37 +2,34 @@
 
 Opened in app lifespan; closed on shutdown. Uses autocommit=True and
 dict_row as required by AsyncPostgresSaver (Docs/AGENTS.md).
+
+The pool is owned by the application instance (`app.state.pool`) rather
+than a module global, so two app instances (integration tests simulate a
+restart) never close each other's connections.
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING: 
-    from psycopg_pool import AsyncConnectionPool
-
-# Module-level pool; assigned during app lifespan startup.
-pool: "AsyncConnectionPool | None" = None
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 
 
-async def open_pool(dsn: str) -> None:
-    """Open the async connection pool (autocommit + dict_row)."""
-    global pool
-    from psycopg_pool import AsyncConnectionPool
-    from psycopg.rows import dict_row
+def _normalise_dsn(dsn: str) -> str:
+    """psycopg does not understand SQLAlchemy-style "+psycopg" suffixes."""
+    return dsn.replace("+psycopg", "", 1)
 
-    # psycopg does not understand SQLAlchemy-style "+psycopg" driver specifiers.
-    dsn = dsn.replace("+psycopg", "", 1)
 
+async def open_pool(dsn: str) -> AsyncConnectionPool:
+    """Open an async connection pool (autocommit + dict_row)."""
     pool = AsyncConnectionPool(
-        dsn,
+        _normalise_dsn(dsn),
         kwargs={"autocommit": True, "row_factory": dict_row},
-        open=True,
+        open=False,
     )
+    await pool.open()
+    return pool
 
 
-async def close_pool() -> None:
-    """Close the async connection pool."""
-    global pool
+async def close_pool(pool: AsyncConnectionPool | None) -> None:
+    """Close an async connection pool, ignoring an already-closed pool."""
     if pool is not None:
         await pool.close()
-        pool = None

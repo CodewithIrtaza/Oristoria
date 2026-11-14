@@ -1,27 +1,26 @@
 """Graph builder: compile the LangGraph StateGraph.
 
-Task 2 compiles a single-node graph (agent) without a checkpointer:
-streaming works, and message history lands in Task 3 when
-AsyncPostgresSaver is wired in. Never add an in-memory checkpointer to
-this production path (Docs/AGENTS.md → Never).
+T07: Adds tools node and conditional edges for RAG tool use.
 """
 from __future__ import annotations
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
-from app.graph.nodes import AgentContext, make_agent_node
+from app.graph.nodes import AgentContext, make_agent_node, make_tools_node, should_continue
 from app.graph.state import MessagesState
 from app.llm.providers import get_chat_model
 
 
 def build_graph() -> StateGraph:
-    """Assemble the agent graph (uncompiled)."""
+    """Assemble the agent graph (uncompiled) with tools support."""
     model = get_chat_model()
     graph = StateGraph(MessagesState, context_schema=AgentContext)
     graph.add_node("agent", make_agent_node(model))
+    graph.add_node("tools", make_tools_node())
     graph.add_edge(START, "agent")
-    graph.add_edge("agent", END)
+    graph.add_conditional_edges("agent", should_continue, {"tools": "tools", "end": END})
+    graph.add_edge("tools", "agent")
     return graph
 
 

@@ -29,6 +29,8 @@ export interface ChatStream {
   streaming: boolean
   send: (conversationId: string, content: string) => Promise<void>
   stop: () => void
+  errorBanner: string | null
+  dismissError: () => void
 }
 
 let tempId = 0
@@ -49,6 +51,7 @@ export function useChatStream(
 ): ChatStream {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [streaming, setStreaming] = useState(false)
+  const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const controller = useRef<AbortController | null>(null)
 
   // Reload the thread history whenever the active conversation changes.
@@ -73,6 +76,10 @@ export function useChatStream(
     controller.current?.abort()
     controller.current = null
     setStreaming(false)
+  }, [])
+
+  const dismissError = useCallback(() => {
+    setErrorBanner(null)
   }, [])
 
   const send = useCallback(
@@ -120,8 +127,13 @@ export function useChatStream(
               ),
             })))
           } else if (ev.event === 'error') {
-            const data = ev.data as { message?: string; error?: { message?: string } }
+            const data = ev.data as { message?: string; error?: { message?: string; code?: string } }
             const message = data.message ?? data.error?.message ?? 'Stream failed'
+            const code = data.error?.code
+            // Show banner for rate limit / busy / service unavailable
+            if (code === 'rate_limited' || code === 'busy' || code === 'service_unavailable') {
+              setErrorBanner(message)
+            }
             setMessages((prev) => patchLastAssistant(prev, (m) => ({ ...m, error: message })))
           }
         }
@@ -144,7 +156,7 @@ export function useChatStream(
     [anonId],
   )
 
-  return { messages, streaming, send, stop }
+  return { messages, streaming, send, stop, errorBanner, dismissError }
 }
 
 /** Patch the trailing assistant bubble – the one currently streaming. */

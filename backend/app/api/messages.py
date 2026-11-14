@@ -7,6 +7,9 @@ backend restart.
 
 Task 4: a client abort mid-stream saves the partial reply as an
 AIMessage with additional_kwargs={"stopped": True}.
+
+Task 8: rate limiting (per anon_id), concurrency semaphore (max 3 global),
+per-thread lock (409 if same thread busy), provider fallback.
 """
 from __future__ import annotations
 
@@ -23,6 +26,8 @@ from pydantic import BaseModel, Field
 
 from app.core.anon_id import get_anon_id
 from app.core.errors import error_response, not_found
+from app.core.rate_limit import rate_limiter
+from app.core.run_registry import run_registry
 from app.db.repositories import ConversationRepository
 from app.graph.build import compile_graph
 from app.graph.nodes import AgentContext, user_message
@@ -81,6 +86,52 @@ async def send_message(
     anon_id: Annotated[str, Depends(get_anon_id)],
 ) -> AsyncIterator[ServerSentEvent]:
     thread_id = str(conversation_id)
+
+    # Task 8: Rate limiting per anon_id (20/hr, 100/day)
+    # Skip in unit tests without DB pool (like conversation ownership)
+    pool = getattr(request.app.state, "pool", None)
+    if pool is not None:
+        allowed, retry_after = rate_limiter.check(anon_id)
+        if not allowed:
+            yield ServerSentEvent(
+                event="error",
+                data=error_response("rate_limited", "Rate limit exceeded", retry_after),
+            )
+            return
+
+        # Task 8: Concurrency control - per-thread lock + global semaphore
+        try:
+            async with run_registry.run(thread_id):
+                await _run_stream(thread_id, anon_id, body, request)
+        except RuntimeError as e:
+            # Thread already has an active run (409)
+            if "already active" in str(e):
+                yield ServerSentEvent(
+                    event="error",
+                    data=error_response("busy", "A run is already active on this thread"),
+                )
+                return
+            raise
+        except Exception:
+            # Semaphore exhausted (503) or other error
+            yield ServerSentEvent(
+                event="error",
+                data=error_response("service_unavailable", "Server busy, too many concurrent requests"),
+            )
+            return
+    else:
+        # No pool (unit tests) - skip rate limiting and concurrency checks
+        async for event in _run_stream(thread_id, anon_id, body, request):
+            yield event
+
+
+async def _run_stream(
+    thread_id: str,
+    anon_id: str,
+    body: SendMessageRequest,
+    request: Request,
+) -> AsyncIterator[ServerSentEvent]:
+    """Inner streaming logic with all checks passed."""
     mapper = SSEStreamMapper(conversation_id=thread_id)
     checkpointer = getattr(request.app.state, "checkpointer", None)
     graph = compile_graph(checkpointer=checkpointer)
@@ -129,7 +180,7 @@ async def send_message(
         pool = getattr(request.app.state, "pool", None)
         if pool is not None:
             await ConversationRepository(pool).mark_activity(
-                conversation_id, anon_id, title=derive_title(body.content)
+                conversation_id=uuid.UUID(thread_id), anon_id=anon_id, title=derive_title(body.content)
             )
 
 

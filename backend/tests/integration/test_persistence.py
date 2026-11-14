@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,7 @@ ANON_A = "11111111-1111-1111-1111-111111111111"
 ANON_B = "22222222-2222-2222-2222-222222222222"
 
 
+@contextmanager
 def _open_app() -> Iterator[TestClient]:
     """Each call builds a *fresh* app instance (simulates a restart)."""
     from app.main import create_app

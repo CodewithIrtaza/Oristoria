@@ -25,6 +25,13 @@ def busy() -> HTTPException:
     )
 
 
+def service_unavailable(message: str = "Server busy, too many concurrent requests") -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail=error_response("service_unavailable", message),
+    )
+
+
 def not_found() -> HTTPException:
     """Never reveal whether a resource doesn't exist or belongs to another user."""
     return HTTPException(

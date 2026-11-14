@@ -18,7 +18,7 @@ function App() {
   const { conversations, active, loading, error, create, select } =
     useConversations(anonId)
 
-  const { messages, streaming, send, stop } = useChatStream(active, anonId)
+  const { messages, streaming, send, stop, errorBanner, dismissError } = useChatStream(active, anonId)
 
   const { documents, loading: documentsLoading, upload, delete: deleteDocument } =
     useDocuments(active, anonId)
@@ -52,6 +52,22 @@ function App() {
           LangGraph chat with PDF context
         </p>
       </header>
+
+      {errorBanner && (
+        <div
+          className="flex items-center justify-between px-6 py-3 bg-amber-900/50 border-b border-amber-800 text-amber-200"
+          role="alert"
+        >
+          <span className="text-sm">{errorBanner}</span>
+          <button
+            onClick={dismissError}
+            className="ml-4 text-sm font-medium hover:underline"
+            aria-label="Dismiss"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-1 overflow-hidden">
         <Sidebar

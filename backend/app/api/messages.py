@@ -134,12 +134,18 @@ async def _run_stream(
     """Inner streaming logic with all checks passed."""
     mapper = SSEStreamMapper(conversation_id=thread_id)
     checkpointer = getattr(request.app.state, "checkpointer", None)
-    graph = compile_graph(checkpointer=checkpointer)
+    store = getattr(request.app.state, "store", None)
+    graph = compile_graph(checkpointer=checkpointer, store=store)
 
     input_state = {"messages": [user_message(body.content)]}
     config = {"configurable": {"thread_id": thread_id}}
     pool = getattr(request.app.state, "pool", None)
-    context = AgentContext(conversation_id=thread_id, pool=pool)
+    context = AgentContext(
+        conversation_id=thread_id,
+        anon_id=anon_id,
+        pool=pool,
+        store=store,
+    )
     stream_ended_normally = False
     try:
         async for part in graph.astream(

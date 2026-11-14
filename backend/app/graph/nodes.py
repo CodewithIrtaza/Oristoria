@@ -2,6 +2,7 @@
 
 T07: Adds tool binding, dynamic system prompts with document names,
 and a tools node for RAG retrieval.
+T10: Adds memory tools and cross-conversation memory support.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from langgraph.prebuilt import ToolNode
 
 from app.config import settings
 from app.graph.state import AgentContext
-from app.graph.tools import TOOLS, search_documents
+from app.graph.tools import TOOLS
+from app.llm.prompts import AGENT_SYSTEM_PROMPT
 
 
 async def _get_document_names(conversation_id: str, pool: "AsyncConnectionPool | None") -> list[str]:
@@ -60,15 +62,23 @@ def make_agent_node(
             include_system=True,
         )
 
-        # Build dynamic system prompt with document names
+        # Build dynamic system prompt with document names and memory info
         conversation_id = runtime.context.conversation_id
+        anon_id = runtime.context.anon_id
         pool = runtime.context.pool
         doc_names = await _get_document_names(conversation_id, pool)
 
-        dynamic_prompt = system_prompt or ""
+        dynamic_prompt = system_prompt or AGENT_SYSTEM_PROMPT
         if doc_names:
             doc_list = "\n".join(f"- {name}" for name in doc_names)
             dynamic_prompt += f"\n\nDocuments attached to this conversation:\n{doc_list}"
+
+        # Add memory context
+        dynamic_prompt += (
+            f"\n\nYou have access to long-term memory tools (save_memory, search_memory) "
+            f"that persist across conversations for user {anon_id[:8]}... "
+            f"Use them to remember user preferences and facts."
+        )
 
         messages = [*trimmed]
         if dynamic_prompt:

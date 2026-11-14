@@ -1,8 +1,8 @@
-/** Sidebar – conversation list with "New chat", switching, rename, delete, and document pills. */
+/** Sidebar – conversation list with "New chat", switching, rename, delete, document pills, and memory. */
 import { useState, type FormEvent } from 'react'
 import { UploadButton } from './UploadButton'
 import { DocumentPill } from './DocumentPill'
-import type { ConversationListItem, Document } from '../api/client'
+import type { ConversationListItem, Document, MemoryItem } from '../api/client'
 
 export interface SidebarProps {
   conversations: ConversationListItem[]
@@ -17,6 +17,85 @@ export interface SidebarProps {
   documentsLoading: boolean
   onUpload: (file: File) => void
   onDeleteDocument: (docId: string) => void
+  memories: MemoryItem[]
+  memoriesLoading: boolean
+  onRefreshMemories: () => Promise<void>
+  onClearMemories: () => Promise<void>
+}
+
+function MemorySection({
+  memories,
+  loading,
+  onRefresh,
+  onClear,
+}: {
+  memories: MemoryItem[]
+  loading: boolean
+  onRefresh: () => Promise<void>
+  onClear: () => Promise<void>
+}) {
+  if (loading) {
+    return (
+      <div className="mt-4 border-t border-neutral-800 pt-4 space-y-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs uppercase tracking-widest text-neutral-500">
+            Memory
+          </span>
+          <span className="text-xs text-neutral-400">Loading…</span>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mt-4 border-t border-neutral-800 pt-4 space-y-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs uppercase tracking-widest text-neutral-500">
+          Memory
+        </span>
+        <span className="text-xs text-neutral-400">{memories.length}</span>
+      </div>
+
+      {memories.length === 0 ? (
+        <p className="text-xs text-neutral-500">No memories stored</p>
+      ) : (
+        <div className="space-y-1 max-h-40 overflow-y-auto">
+          {memories.map((mem) => (
+            <div
+              key={mem.key}
+              className="p-2 rounded bg-neutral-800/50 border border-neutral-700 text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-phosphor">{mem.key}</span>
+              </div>
+              <div className="mt-1 text-neutral-300 truncate">{mem.value}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex gap-2 mt-2">
+        <button
+          onClick={onRefresh}
+          disabled={loading}
+          className="flex-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-300 hover:bg-neutral-700 disabled:opacity-50"
+        >
+          Refresh
+        </button>
+        <button
+          onClick={() => {
+            if (window.confirm('Clear all memories? This cannot be undone.')) {
+              onClear()
+            }
+          }}
+          disabled={loading || memories.length === 0}
+          className="flex-1 rounded border border-red-600/30 bg-red-600/10 px-2 py-1 text-xs text-red-400 hover:bg-red-600/20 disabled:opacity-50"
+        >
+          Clear All
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export function Sidebar({
@@ -32,6 +111,10 @@ export function Sidebar({
   documentsLoading,
   onUpload,
   onDeleteDocument,
+  memories,
+  memoriesLoading,
+  onRefreshMemories,
+  onClearMemories,
 }: SidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -168,6 +251,13 @@ export function Sidebar({
               ))}
             </div>
           )}
+
+          <MemorySection
+            memories={memories}
+            loading={memoriesLoading}
+            onRefresh={onRefreshMemories}
+            onClear={onClearMemories}
+          />
         </div>
       )}
     </aside>

@@ -1,11 +1,13 @@
 """Graph builder: compile the LangGraph StateGraph.
 
 T07: Adds tools node and conditional edges for RAG tool use.
+T10: Adds memory store for cross-conversation memory.
 """
 from __future__ import annotations
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.store.base import BaseStore
 
 from app.graph.nodes import AgentContext, make_agent_node, make_tools_node, should_continue
 from app.graph.state import MessagesState
@@ -24,6 +26,6 @@ def build_graph() -> StateGraph:
     return graph
 
 
-def compile_graph(checkpointer: BaseCheckpointSaver | None = None):
-    """Compile the graph. A Postgres checkpointer arrives with Task 3."""
-    return build_graph().compile(checkpointer=checkpointer)
+def compile_graph(checkpointer: BaseCheckpointSaver | None = None, store: BaseStore | None = None):
+    """Compile the graph. A Postgres checkpointer arrives with Task 3, store with Task 10."""
+    return build_graph().compile(checkpointer=checkpointer, store=store)

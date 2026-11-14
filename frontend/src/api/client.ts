@@ -204,3 +204,32 @@ export async function deleteConversation(
     throw new Error(err.detail || `deleteConversation failed: ${r.status}`)
   }
 }
+
+// Memory API (Task 10)
+
+export interface MemoryItem {
+  key: string
+  value: string
+  created_at: string | null
+  updated_at: string | null
+}
+
+export async function listMemory(
+  anonId: string,
+): Promise<{ items: MemoryItem[] }> {
+  const r = await fetch(`${API_BASE}/api/memory`, {
+    headers: { 'X-Anon-Id': anonId },
+  })
+  if (!r.ok) throw new Error(`listMemory failed: ${r.status}`)
+  return r.json()
+}
+
+export async function deleteMemory(
+  anonId: string,
+): Promise<void> {
+  const r = await fetch(`${API_BASE}/api/memory`, {
+    method: 'DELETE',
+    headers: { 'X-Anon-Id': anonId },
+  })
+  if (!r.ok) throw new Error(`deleteMemory failed: ${r.status}`)
+}

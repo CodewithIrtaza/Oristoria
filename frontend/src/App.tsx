@@ -7,6 +7,7 @@ import { useAnonId } from './hooks/useAnonId'
 import { useConversations } from './hooks/useConversations'
 import { useChatStream } from './hooks/useChatStream'
 import { useDocuments } from './hooks/useDocuments'
+import { useMemory } from './hooks/useMemory'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? ''
 
@@ -15,13 +16,16 @@ function App() {
   const anonId = useAnonId()
 
   // One hook owns the conversation list; the sidebar only renders it.
-  const { conversations, active, loading, error, create, select } =
+  const { conversations, active, loading, error, create, select, rename, remove } =
     useConversations(anonId)
 
   const { messages, streaming, send, stop, errorBanner, dismissError } = useChatStream(active, anonId)
 
   const { documents, loading: documentsLoading, upload, delete: deleteDocument } =
     useDocuments(active, anonId)
+
+  const { memories, loading: memoriesLoading, refresh: refreshMemories, clear: clearMemories } =
+    useMemory(anonId)
 
   useEffect(() => {
     fetch(`${API_BASE}/api/health`)
@@ -77,10 +81,16 @@ function App() {
           error={error}
           onCreate={handleCreate}
           onSelect={select}
+          onRename={rename}
+          onDelete={remove}
           documents={documents}
           documentsLoading={documentsLoading}
           onUpload={upload}
           onDeleteDocument={deleteDocument}
+          memories={memories}
+          memoriesLoading={memoriesLoading}
+          onRefreshMemories={refreshMemories}
+          onClearMemories={clearMemories}
         />
 
         <div className="flex flex-1 flex-col p-6">
